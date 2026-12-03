@@ -4378,69 +4378,91 @@ function playExternalAircraftPass(kind = 'me262', intensity = 0.75) {
 
 function createSovietParatrooperChuteModel() {
   const group = new THREE.Group();
-  const chuteMat = new THREE.MeshStandardMaterial({ color: 0x5c6f3b, roughness: 0.78, metalness: 0.05, side: THREE.DoubleSide });
-  const rimMat = new THREE.MeshStandardMaterial({ color: 0x3f4d28, roughness: 0.85, metalness: 0.05, side: THREE.DoubleSide });
-  const cordMat = new THREE.LineBasicMaterial({ color: 0xd6d3c9, transparent: true, opacity: 0.78 });
+  const chuteMat = new THREE.MeshStandardMaterial({ color: 0x677c43, roughness: 0.76, metalness: 0.05, side: THREE.DoubleSide });
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0x3e4d26, roughness: 0.84, metalness: 0.06, side: THREE.DoubleSide });
+  const cordMat = new THREE.LineBasicMaterial({ color: 0xe5e2d5, transparent: true, opacity: 0.85 });
 
-  const canopy = new THREE.Mesh(new THREE.SphereGeometry(3.6, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.56), chuteMat);
-  canopy.rotation.x = Math.PI;
-  canopy.position.y = 0.2;
+  // Upright dome canopy arching UPWARD (+Y) above the trooper
+  const canopyY = 6.2;
+  const canopy = new THREE.Mesh(new THREE.SphereGeometry(3.4, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.54), chuteMat);
+  canopy.position.y = canopyY;
   group.add(canopy);
 
-  const skirt = new THREE.Mesh(new THREE.CylinderGeometry(3.62, 3.55, 0.24, 16, 1, true), rimMat);
-  skirt.position.y = -0.25;
+  const skirt = new THREE.Mesh(new THREE.CylinderGeometry(3.42, 3.38, 0.22, 20, 1, true), rimMat);
+  skirt.position.y = canopyY - 0.1;
   group.add(skirt);
 
   const trooperRig = typeof createSovietArtillerySoldier === 'function'
-    ? createSovietArtillerySoldier(THREE, 'rifleman')
+    ? createSovietArtillerySoldier(THREE, 'paratrooper_sling')
     : null;
   const trooper = trooperRig ? trooperRig.group : new THREE.Mesh(sharedTrooperBodyGeometry, new THREE.MeshBasicMaterial({ color: 0x4b563c }));
   if (trooperRig) {
-    trooper.scale.setScalar(1.45);
-    if (trooperRig.leftArmPivot) trooperRig.leftArmPivot.rotation.set(-2.35, 0.28, 0.22);
-    if (trooperRig.rightArmPivot) trooperRig.rightArmPivot.rotation.set(-2.35, -0.28, -0.22);
+    trooper.scale.setScalar(1.35);
+    // Arms gripping parachute risers upward while keeping rifle slung/carried cleanly
+    if (trooperRig.leftArmPivot) trooperRig.leftArmPivot.rotation.set(-2.45, 0.24, 0.18);
+    if (trooperRig.rightArmPivot) trooperRig.rightArmPivot.rotation.set(-2.45, -0.24, -0.18);
     const pack = new THREE.Mesh(
       new THREE.BoxGeometry(0.28, 0.34, 0.16),
       new THREE.MeshStandardMaterial({ color: 0x6f6443, roughness: 0.82 })
     );
     pack.position.set(0, 1.18, -0.20);
     trooper.add(pack);
-    trooper.position.set(0, -6.5, 0);
+    // Trooper stands upright hanging below canopy (feet around y = 0.0)
+    trooper.position.set(0, 0.0, 0);
     group.add(trooper);
 
+    // Suspension cords connecting canopy skirt rim down to trooper harness/shoulders (y ~ 1.85)
     const anchorPts = [
-      [-3.1, -0.2, 1.4],
-      [ 3.1, -0.2, 1.4],
-      [-3.1, -0.2, -1.4],
-      [ 3.1, -0.2, -1.4]
+      [-3.15, canopyY - 0.1, 1.2],
+      [ 3.15, canopyY - 0.1, 1.2],
+      [-3.15, canopyY - 0.1, -1.2],
+      [ 3.15, canopyY - 0.1, -1.2],
+      [ 0.0,  canopyY - 0.1, 3.3],
+      [ 0.0,  canopyY - 0.1, -3.3]
     ];
-    const harnessPt = new THREE.Vector3(0, -4.45, 0);
+    const harnessPt = new THREE.Vector3(0, 1.85, 0);
     anchorPts.forEach(([ax, ay, az]) => {
       const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(ax, ay, az), harnessPt]);
       group.add(new THREE.Line(geo, cordMat));
     });
   } else {
-    trooper.position.y = -4.2;
+    trooper.position.y = 0.0;
     group.add(trooper);
   }
   return { group, trooper, trooperRig };
 }
 
 function spawnSovietInfantrySquad(waveNum, originPos = null, countOverride = null, role = 'rifleman') {
-  const count = countOverride || Math.min(8, 3 + Math.floor((waveNum - 3) * 0.9));
+  const count = countOverride || Math.min(22, 10 + Math.floor(Math.max(0, waveNum - 3) * 2.2));
   const hpScale = 1 + Math.max(0, waveNum - 4) * 0.14;
+  const sovietWeaponRoles = ['ppsh_rifleman', 'mosin_rifleman', 'svt_rifleman'];
+  const weaponTitles = {
+    ppsh_rifleman: 'BỘ BINH TIỂU LIÊN PPSH-41 LIÊN XÔ',
+    mosin_rifleman: 'XẠ THỦ TRƯỜNG MOSIN-NAGANT M91/30',
+    svt_rifleman: 'XẠ THỦ BÁN TỰ ĐỘNG SVT-40 LIÊN XÔ'
+  };
+  const squadColumns = originPos ? 1 : Math.min(4, 2 + Math.floor(count / 7));
   for (let k = 0; k < count; k++) {
+    const chosenRole = role === 'rifleman'
+      ? sovietWeaponRoles[(k + waveNum) % sovietWeaponRoles.length]
+      : role;
     const rig = typeof createSovietArtillerySoldier === 'function'
-      ? createSovietArtillerySoldier(THREE, k === 0 && role === 'rifleman' ? 'officer' : role)
+      ? createSovietArtillerySoldier(THREE, chosenRole)
       : null;
     const mesh = rig ? rig.group : new THREE.Mesh(sharedTrooperBodyGeometry, new THREE.MeshStandardMaterial({ color: 0x6f6443 }));
     mesh.scale.setScalar(2.45);
     if (originPos) {
-      const ang = (k / Math.max(1, count)) * Math.PI * 2;
-      mesh.position.set(originPos.x + Math.cos(ang) * 9, 0.2, originPos.z + Math.sin(ang) * 9);
+      const ring = Math.floor(k / 6);
+      const ang = ((k % 6) / Math.min(6, count)) * Math.PI * 2 + ring * 0.5;
+      const rad = 8 + ring * 7;
+      mesh.position.set(originPos.x + Math.cos(ang) * rad, 0.2, originPos.z + Math.sin(ang) * rad);
     } else {
-      const roadAng = (k / Math.max(1, count)) * Math.PI * 2 + (waveNum * 0.42);
-      const startDist = 540 + k * 34;
+      const colIdx = k % squadColumns;
+      const rankIdx = Math.floor(k / squadColumns);
+      const baseColAng = (colIdx / squadColumns) * Math.PI * 2 + (waveNum * 0.42);
+      const lateralSpread = ((rankIdx % 3) - 1) * 0.045 + (Math.random() - 0.5) * 0.025;
+      const roadAng = baseColAng + lateralSpread;
+      const startDist = 510 + rankIdx * 28 + (colIdx * 16);
       mesh.position.set(Math.cos(roadAng) * startDist, 0.2, Math.sin(roadAng) * startDist);
     }
     mesh.lookAt(flak40Station.position.x, 0.2, flak40Station.position.z);
@@ -4449,21 +4471,97 @@ function spawnSovietInfantrySquad(waveNum, originPos = null, countOverride = nul
     groundTargets.push({
       armorType: 'soviet_infantry',
       isInfantry: true,
-      name: k === 0 && role === 'rifleman' ? 'TIỂU ĐỘI TRƯỞNG BỘ BINH HỒNG QUÂN' : 'BỘ BINH XUNG KÍCH LIÊN XÔ',
+      name: weaponTitles[chosenRole] || 'BỘ BINH XUNG KÍCH LIÊN XÔ',
       mesh,
       rig,
       hp: 68 * hpScale,
       maxHp: 68 * hpScale,
-      speed: 22 + (k % 3) * 2.5,
-      dmg: 2.2,
-      reward: 35,
+      speed: 22 + (k % 4) * 2.2,
+      dmg: 2.1,
+      reward: 30,
       hitRadius: 5.5,
-      stopDist: 175 + (k % 4) * 28,
-      fireCooldown: 3.6 + k * 0.85,
+      stopDist: 165 + (k % 5) * 24,
+      fireCooldown: 3.2 + (k % 6) * 0.75,
       smokeTimer: 0,
       walkPhase: Math.random() * 6.28
     });
   }
+}
+
+
+function createSovietWeaponMesh(THREE, weaponKind, metalPropMat) {
+  const wGroup = new THREE.Group();
+  const woodStockMat = new THREE.MeshStandardMaterial({ color: 0x6b3f22, roughness: 0.72, metalness: 0.08 });
+  const darkWoodMat = new THREE.MeshStandardMaterial({ color: 0x4e2d16, roughness: 0.76, metalness: 0.08 });
+
+  if (weaponKind === 'mosin') {
+    const fullStock = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.085, 0.96), woodStockMat);
+    fullStock.position.set(0, -0.025, 0.06);
+    wGroup.add(fullStock);
+
+    const buttPlate = new THREE.Mesh(new THREE.BoxGeometry(0.054, 0.11, 0.025), metalPropMat);
+    buttPlate.position.set(0, -0.03, -0.43);
+    wGroup.add(buttPlate);
+
+    const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.062, 0.36), metalPropMat);
+    receiver.position.set(0, 0.015, 0.05);
+    wGroup.add(receiver);
+
+    const longBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.014, 0.86, 8), metalPropMat);
+    longBarrel.rotation.x = Math.PI / 2;
+    longBarrel.position.set(0, 0.022, 0.24);
+    wGroup.add(longBarrel);
+
+    const boltKnob = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 8), metalPropMat);
+    boltKnob.position.set(0.035, 0.022, -0.04);
+    wGroup.add(boltKnob);
+  } else if (weaponKind === 'svt40') {
+    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.085, 0.76), woodStockMat);
+    stock.position.set(0, -0.025, -0.02);
+    wGroup.add(stock);
+
+    const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.072, 0.36), metalPropMat);
+    receiver.position.set(0, 0.016, 0.08);
+    wGroup.add(receiver);
+
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.015, 0.62, 8), metalPropMat);
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.set(0, 0.022, 0.28);
+    wGroup.add(barrel);
+
+    const muzzleBrake = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.032, 0.065), metalPropMat);
+    muzzleBrake.position.set(0, 0.022, 0.60);
+    wGroup.add(muzzleBrake);
+
+    const mag = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.11, 0.07), metalPropMat);
+    mag.position.set(0, -0.065, 0.12);
+    mag.rotation.x = 0.22;
+    wGroup.add(mag);
+  } else {
+    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.09, 0.44), darkWoodMat);
+    stock.position.set(0, -0.022, -0.15);
+    wGroup.add(stock);
+
+    const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.072, 0.30), metalPropMat);
+    receiver.position.set(0, 0.015, 0.10);
+    wGroup.add(receiver);
+
+    const shroud = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.30, 10), metalPropMat);
+    shroud.rotation.x = Math.PI / 2;
+    shroud.position.set(0, 0.022, 0.36);
+    wGroup.add(shroud);
+
+    const barrelTip = new THREE.Mesh(new THREE.CylinderGeometry(0.010, 0.011, 0.10, 8), metalPropMat);
+    barrelTip.rotation.x = Math.PI / 2;
+    barrelTip.position.set(0, 0.022, 0.53);
+    wGroup.add(barrelTip);
+
+    const drumMag = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.046, 14), metalPropMat);
+    drumMag.rotation.x = Math.PI / 2;
+    drumMag.position.set(0, -0.056, 0.15);
+    wGroup.add(drumMag);
+  }
+  return wGroup;
 }
 
 function createSovietArtillerySoldier(THREE, role = 'crew') {
@@ -4571,12 +4669,10 @@ function createSovietArtillerySoldier(THREE, role = 'crew') {
   buildArm(rightArmPivot);
 
   if (role === 'officer') {
-    // Officer holding binoculars directly up to eyes with both hands (no chest clipping!)
     leftArmPivot.rotation.set(-1.95, 0.34, 0.16);
     rightArmPivot.rotation.set(-1.95, -0.34, -0.16);
 
     const binoGroup = new THREE.Group();
-    // Positioned cleanly in front of eyes at y = 1.56, z = 0.20 (outside face)
     binoGroup.position.set(0, 1.56, 0.20);
     [-0.036, 0.036].forEach(bx => {
       const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.030, 0.14, 10), metalPropMat);
@@ -4592,13 +4688,11 @@ function createSovietArtillerySoldier(THREE, role = 'crew') {
     binoGroup.add(bridgeBar);
     soldier.add(binoGroup);
 
-    // Rolled map tucked cleanly into waist belt on left hip
     const mapRoll = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.28, 10), paperMat);
     mapRoll.position.set(-0.18, 0.96, 0.04);
     mapRoll.rotation.set(0.35, 0, 0.25);
     soldier.add(mapRoll);
   } else if (role === 'spotter') {
-    // Spotter holding map scroll in hands + binoculars hanging cleanly outside chest
     leftArmPivot.rotation.set(-0.82, 0.25, 0.15);
     rightArmPivot.rotation.set(-0.82, -0.25, -0.15);
 
@@ -4607,7 +4701,6 @@ function createSovietArtillerySoldier(THREE, role = 'crew') {
     mapScroll.rotation.x = 0.35;
     soldier.add(mapScroll);
   } else if (role === 'loader') {
-    // Carrying M-13 Katyusha rocket cleanly in front of chest (z = 0.24 so fins never clip torso)
     leftArmPivot.rotation.set(-1.05, 0.36, 0.12);
     rightArmPivot.rotation.set(-0.78, -0.28, -0.15);
 
@@ -4627,11 +4720,30 @@ function createSovietArtillerySoldier(THREE, role = 'crew') {
     }
     soldier.add(carriedRocket);
   } else if (role === 'gunner') {
-    // Operating elevation/traverse handwheel
     leftArmPivot.rotation.set(-0.98, 0.20, 0.10);
     rightArmPivot.rotation.set(-0.92, -0.20, -0.10);
+  } else if (role === 'paratrooper_sling') {
+    // Paratrooper mid-air: arms reach up gripping parachute risers, weapon slung diagonally across back
+    leftArmPivot.rotation.set(-2.55, 0.22, 0.16);
+    rightArmPivot.rotation.set(-2.55, -0.22, -0.16);
+
+    const slungGun = createSovietWeaponMesh(THREE, 'ppsh41', metalPropMat);
+    slungGun.position.set(0.02, 1.18, -0.22);
+    slungGun.rotation.set(0.45, Math.PI, -0.58);
+    soldier.add(slungGun);
+  } else if (role === 'mosin_rifleman' || role === 'svt_rifleman' || role === 'ppsh_rifleman' || role === 'rifleman') {
+    // Ground Soviet infantry holding PPSh-41, Mosin-Nagant M91/30, or SVT-40
+    leftArmPivot.rotation.set(-0.95, 0.44, 0.12);
+    rightArmPivot.rotation.set(-0.88, -0.32, -0.12);
+
+    const kind = role === 'mosin_rifleman'
+      ? 'mosin'
+      : (role === 'svt_rifleman' ? 'svt40' : 'ppsh41');
+    const gun = createSovietWeaponMesh(THREE, kind, metalPropMat);
+    gun.position.set(0.03, 1.22, 0.26);
+    gun.rotation.set(0.05, -0.20, -0.16);
+    soldier.add(gun);
   } else {
-    // Breech loader guiding shell into open breech
     leftArmPivot.rotation.set(-1.12, 0.22, 0.12);
     rightArmPivot.rotation.set(-1.12, -0.22, -0.12);
   }
@@ -5825,7 +5937,7 @@ function initB4PreviewViewer() {
   balloonPreviewRoot.visible = false;
   pScene.add(balloonPreviewRoot);
 
-  const sovietSoldierBuilt = typeof createSovietArtillerySoldier === 'function' ? createSovietArtillerySoldier(THREE, 'officer') : null;
+  const sovietSoldierBuilt = typeof createSovietArtillerySoldier === 'function' ? createSovietArtillerySoldier(THREE, 'ppsh_rifleman') : null;
   const sovietSoldierPreviewRoot = sovietSoldierBuilt ? sovietSoldierBuilt.group : new THREE.Group();
   if (sovietSoldierPreviewRoot && sovietSoldierPreviewRoot.scale) sovietSoldierPreviewRoot.scale.setScalar(1.65);
   sovietSoldierPreviewRoot.visible = false;
@@ -5834,8 +5946,8 @@ function initB4PreviewViewer() {
   const sovietParaBuilt = typeof createSovietParatrooperChuteModel === 'function' ? createSovietParatrooperChuteModel() : null;
   const sovietParaPreviewRoot = sovietParaBuilt ? sovietParaBuilt.group : new THREE.Group();
   if (sovietParaPreviewRoot && sovietParaPreviewRoot.scale) {
-    sovietParaPreviewRoot.scale.setScalar(0.58);
-    sovietParaPreviewRoot.position.set(0, 1.8, 0);
+    sovietParaPreviewRoot.scale.setScalar(0.62);
+    sovietParaPreviewRoot.position.set(0, 0.05, 0);
   }
   sovietParaPreviewRoot.visible = false;
   pScene.add(sovietParaPreviewRoot);
@@ -6193,16 +6305,16 @@ const PREVIEW_UNIT_META = {
     dist: 16.0
   },
   soldier_soviet: {
-    heading: 'LÍNH BỘ BINH HỒNG QUÂN LIÊN XÔ (1945)',
-    desc: 'Mô hình 3D • Quân phục Gymnastyorka màu kaki-ôliu, thắt lưng da, ủng cao cổ, mũ phi công/mũ sắt và ống nhòm/bản đồ.',
-    fireLabel: '🎖️ QUAY QUANH MÔ HÌNH LÍNH LIÊN XÔ',
+    heading: 'LÍNH BỘ BINH HỒNG QUÂN LIÊN XÔ (PPSH-41 / MOSIN / SVT-40)',
+    desc: 'Mô hình 3D • Quân phục Gymnastyorka, mũ sắt SSh-40 và vũ khí Liên Xô (PPSh-41 ổ đạn tròn, Mosin-Nagant M91/30, SVT-40).',
+    fireLabel: '🔫 QUAY QUANH LÍNH BỘ LIÊN XÔ',
     dist: 6.2
   },
   paratrooper_soviet: {
-    heading: 'LÍNH DÙ HỒNG QUÂN ĐỔ BỘ (TÁN DÙ & DÂY CHẰNG)',
-    desc: 'Mô hình 3D • Tán dù xanh ô-liu, dây dù nối harness và lính dù trang bị ba lô đổ bộ xuống Berlin.',
+    heading: 'LÍNH DÙ HỒNG QUÂN ĐỔ BỘ (SÚNG DẮT SAU LƯNG)',
+    desc: 'Mô hình 3D • Tán dù cong vòm phía trên, lính dù hai tay bám dây dù với súng dắt chéo sau lưng; khi đáp đất sẽ đổi sang lính bộ cầm súng.',
     fireLabel: '🪂 QUAY QUANH MÔ HÌNH LÍNH DÙ',
-    dist: 11.5
+    dist: 13.8
   }
 };
 
@@ -11326,12 +11438,12 @@ function spawnParachutes(enemy) {
       sharedParachuteCanopyGeometry,
       new THREE.MeshBasicMaterial({ color: 0xe9e5d5, side: THREE.DoubleSide })
     );
-    canopy.rotation.x = Math.PI;
+    canopy.position.y = 3.2;
     const body = new THREE.Mesh(
       sharedParachuteBodyGeometry,
       new THREE.MeshBasicMaterial({ color: 0xddd7c8 })
     );
-    body.position.y = -3.2;
+    body.position.y = 0.0;
     group.add(canopy, body);
     group.position.copy(enemy.mesh.position).add(new THREE.Vector3((i - 0.5) * 5, 4 + i * 3, 0));
     scene.add(group);
@@ -12564,6 +12676,9 @@ function startWave(waveNum) {
     }
   });
 
+  if (waveNum === 3) {
+    spawnSovietInfantrySquad(waveNum, null, 8, 'rifleman');
+  }
   if (waveNum >= 4) {
     spawnSovietArmorWave(waveNum);
     spawnSovietInfantrySquad(waveNum);
@@ -14018,7 +14133,7 @@ function updateTransientBattleEffects(dt) {
             showAlert('LÍNH DÙ HỒNG QUÂN ĐỔ BỘ XUỐNG BERLIN — TIẾN CÔNG MẶT ĐẤT!');
             if (state.berlinHp <= 0) triggerGameOver('THÀNH PHỐ BERLIN ĐÃ BỊ SAN PHẲNG!');
           }
-          if (groundTargets.length < 18) {
+          if (groundTargets.length < 34) {
             spawnSovietInfantrySquad(state.wave || 4, chute.mesh.position, 1, 'rifleman');
           }
         }

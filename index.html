@@ -10888,11 +10888,7 @@ function isSharedPooledMaterial(mat) {
 
 // ==================== REALISTIC PROCEDURAL FLAME & SMOKE SYSTEM (V34) ====================
 const _fireTextureCache = {};
-const _radialTexCache = new Map();
-function getRadialFireTexture(innerStop, midStop, outerStop) {
-  const _k = innerStop + '|' + midStop + '|' + outerStop;
-  if (_radialTexCache.has(_k)) return _radialTexCache.get(_k);
-  const _res = (function() {
+function getRadialFireTexture(innerColor, midColor, outerColor) {
   const key = `${innerColor}_${midColor}_${outerColor}`;
   if (_fireTextureCache[key]) return _fireTextureCache[key];
   const c = document.createElement('canvas');
@@ -10910,9 +10906,6 @@ function getRadialFireTexture(innerStop, midStop, outerStop) {
   tex.needsUpdate = true;
   _fireTextureCache[key] = tex;
   return tex;
-})();
-  _radialTexCache.set(_k, _res);
-  return _res;
 }
 
 function createFlamePlumeCluster(origin, baseRadius, flameCount = 5, life = 0.68, riseSpeed = 12) {

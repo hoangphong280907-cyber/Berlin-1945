@@ -385,8 +385,6 @@
     .top-hud > .panel:first-child {
       padding: 4px 6px;
       background: rgba(16, 14, 13, 0.54);
-      backdrop-filter: blur(4px);
-      -webkit-backdrop-filter: blur(4px);
     }
     .top-hud > .panel:first-child .panel-title {
       font-size: 9px;
@@ -410,8 +408,6 @@
       min-width: 0;
       padding: 4px 7px;
       background: rgba(16, 14, 13, 0.54);
-      backdrop-filter: blur(4px);
-      -webkit-backdrop-filter: blur(4px);
     }
     .wave-num {
       font-size: 11px;
@@ -432,8 +428,6 @@
       height: 74px;
       padding: 2px;
       background: rgba(16, 14, 13, 0.56);
-      backdrop-filter: blur(4px);
-      -webkit-backdrop-filter: blur(4px);
     }
     .radar-panel > div {
       font-size: 7px !important;
@@ -460,8 +454,6 @@
       max-width: 84px;
       cursor: pointer;
       touch-action: manipulation;
-      backdrop-filter: blur(4px);
-      -webkit-backdrop-filter: blur(4px);
     }
 
     .hud-func-drawer {
@@ -484,8 +476,6 @@
       padding: 4px 5px;
       line-height: 1.15;
       background: rgba(16, 14, 13, 0.78);
-      backdrop-filter: blur(4px);
-      -webkit-backdrop-filter: blur(4px);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -593,8 +583,6 @@
       font-weight: 700;
       padding: 7px 9px;
       border-radius: 6px;
-      backdrop-filter: blur(4px);
-      -webkit-backdrop-filter: blur(4px);
       touch-action: manipulation;
       box-shadow: 0 3px 10px rgba(0, 0, 0, 0.55);
       transition: transform 0.1s ease, background 0.15s ease, border-color 0.15s ease;
@@ -621,8 +609,6 @@
       border: 1px solid rgba(147, 197, 253, 0.5);
       border-radius: 6px;
       overflow: hidden;
-      backdrop-filter: blur(4px);
-      -webkit-backdrop-filter: blur(4px);
       box-shadow: 0 3px 10px rgba(0, 0, 0, 0.55);
     }
     .touch-fuze-step {
@@ -660,8 +646,6 @@
     /* Cụm nút bắn cảm ứng tay phải tối ưu vị trí ngón cái */
     .touch-btn {
       opacity: 0.84;
-      backdrop-filter: blur(3px);
-      -webkit-backdrop-filter: blur(3px);
       transition: transform 0.08s ease, box-shadow 0.15s ease, background 0.15s ease;
     }
     .touch-btn.is-active {
@@ -790,7 +774,6 @@
       z-index: 14;
       white-space: nowrap;
       pointer-events: auto;
-      backdrop-filter: blur(4px);
     }
     .mobile-rotate-tip.dismissed {
       display: none !important;
@@ -846,7 +829,6 @@
     border: 1px solid rgba(217, 119, 6, 0.42);
     border-radius: 6px;
     padding: 7px 10px;
-    backdrop-filter: blur(5px);
   }
   .mode-selector-header {
     display: flex;
@@ -1035,7 +1017,6 @@
   justify-content: center;
   align-items: center;
   background: radial-gradient(circle at 50% 40%, rgba(12, 16, 22, 0.28), rgba(5, 7, 10, 0.62));
-  backdrop-filter: blur(1.5px);
   padding: 20px;
   text-align: center;
   touch-action: auto;
@@ -1125,7 +1106,6 @@
   inset: 0;
   z-index: 200;
   background: rgba(4, 6, 10, 0.88);
-  backdrop-filter: blur(6px);
   display: none;
   justify-content: center;
   align-items: center;
@@ -2037,12 +2017,57 @@ class WarAudio {
     return this.sfxBus || this.ctx?.destination;
   }
 
+  _decodeExternalBuffer(src) {
+    if (!src) return;
+    if (!this.decodedBuffers) this.decodedBuffers = new Map();
+    if (!this.bufferStates) this.bufferStates = new Map();
+    if (this.bufferStates.has(src)) return;
+    this.bufferStates.set(src, 'pending');
+    fetch(src)
+      .then(res => {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.arrayBuffer();
+      })
+      .then(arr => {
+        const ctx = this._ensureAudioContext();
+        return ctx.decodeAudioData(arr);
+      })
+      .then(audioBuf => {
+        this.decodedBuffers.set(src, audioBuf);
+        this.bufferStates.set(src, 'yes');
+      })
+      .catch(() => {
+        this.bufferStates.set(src, 'no');
+      });
+  }
+
+  _playDecodedBuffer(src, volume = 0.85, playbackRate = 1.0, onEnded = null) {
+    if (!this.decodedBuffers || !this.decodedBuffers.has(src)) return false;
+    const buf = this.decodedBuffers.get(src);
+    const ctx = this._ensureAudioContext();
+    if (!buf || !ctx) return false;
+    try {
+      const source = ctx.createBufferSource();
+      source.buffer = buf;
+      if (playbackRate !== 1.0) source.playbackRate.value = playbackRate;
+      const gain = ctx.createGain();
+      gain.gain.value = Math.max(0, Math.min(1.5, volume));
+      source.connect(gain);
+      gain.connect(this.getSfxDestination());
+      if (onEnded) {
+        source.onended = onEnded;
+      }
+      source.start(0);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   _createTrackedAudio(src) {
     const el = new Audio(src);
-    el.preload = 'auto';
+    el.preload = 'metadata';
     el.dataset.available = 'pending';
-    // `canplaythrough` is not consistently fired for short/local files. `canplay`
-    // means the browser already has enough data to start playback.
     el.addEventListener('canplay', () => { el.dataset.available = 'yes'; }, { once: true });
     el.addEventListener('error', () => { el.dataset.available = 'no'; }, { once: true });
     return el;
@@ -2061,24 +2086,35 @@ class WarAudio {
 
     if (!this.initialized) {
       this.initialized = true;
+      if (!this.decodedBuffers) this.decodedBuffers = new Map();
+      if (!this.bufferStates) this.bufferStates = new Map();
 
-      // Preload single SFX templates
-      ['dogfight', 'planeCrash', 'aaFire', 'flak128', 'samLaunch'].forEach(key => {
-        this.templates[key] = this._createTrackedAudio(this.singlePaths[key]);
+      // Preload & decode single external MP3 SFX into RAM (zero Range-request lag on GitHub Pages)
+      Object.keys(this.singlePaths).forEach(key => {
+        const src = this.singlePaths[key];
+        this._decodeExternalBuffer(src);
+        this.templates[key] = { dataset: { get available() { return audio.bufferStates.get(src) || 'pending'; } }, src };
       });
 
-      // Preload multi-variant explosion pools
+      // Preload & decode multi-variant external explosion MP3 pools into RAM
       Object.keys(this.explosionPools).forEach(poolKey => {
-        this.poolTemplates[poolKey] = this.explosionPools[poolKey].map(src => this._createTrackedAudio(src));
+        this.poolTemplates[poolKey] = this.explosionPools[poolKey].map(src => {
+          this._decodeExternalBuffer(src);
+          return {
+            src,
+            dataset: { get available() { return audio.bufferStates.get(src) || 'pending'; } }
+          };
+        });
       });
 
       // Single Looped Background Music Track
       this.bgmAudio = new Audio(this.bgmPath);
       this.bgmAudio.loop = true;
+      this.bgmAudio.preload = 'auto';
       this.bgmAudio.volume = this.bgmVolume;
       this.bgmAudio.addEventListener('error', () => { this.bgmAudio.dataset.failed = 'yes'; });
 
-      // Preload multi-variant overhead aircraft engine flyover tracks
+      // Multi-variant overhead aircraft engine flyover tracks
       this.flyoverTracks = this.flyoverPaths.map(src => {
         const track = this._createTrackedAudio(src);
         track.loop = false;
@@ -2117,7 +2153,7 @@ class WarAudio {
           this._flyoverPendingTimer = window.setTimeout(() => {
             this._flyoverPendingTimer = null;
             this._switchFlyoverTrack(true);
-          }, 50);
+          }, 80);
         };
         pending.forEach(t => t.addEventListener('canplay', onReady, { once: true }));
       }
@@ -2262,19 +2298,12 @@ class WarAudio {
 
   playExternal(key, volume = 0.6, fallbackFn = null) {
     if (this.muted) return;
-    const tpl = this.templates[key];
-    if (tpl && tpl.dataset && tpl.dataset.available === 'yes' && tpl.readyState >= 2) {
-      try {
-        const clone = tpl.cloneNode();
-        clone.volume = Math.max(0, Math.min(1, volume * this.sfxVolume));
-        clone.play().catch(() => {
-          if (!this.muted) {
-            if (fallbackFn) fallbackFn();
-            else playSynthFallbackByKey(key, volume);
-          }
-        });
-        return;
-      } catch (_) {}
+    const src = this.singlePaths[key];
+    if (src && this._playDecodedBuffer(src, volume, 1.0)) {
+      return;
+    }
+    if (src && (!this.bufferStates || !this.bufferStates.has(src))) {
+      this._decodeExternalBuffer(src);
     }
     if (fallbackFn) {
       fallbackFn();
@@ -2287,26 +2316,22 @@ class WarAudio {
     if (this.muted) return;
     if (this.activeExplosions >= this.maxConcurrentExplosions) return;
 
-    const list = this.poolTemplates[poolKey] || [];
-    const ready = list.filter(el => el.dataset.available === 'yes');
-    const pending = list.filter(el => el.dataset.available === 'pending');
+    const urls = this.explosionPools[poolKey] || [];
+    const readyUrls = urls.filter(u => this.decodedBuffers && this.decodedBuffers.has(u));
 
     const triggerSynthFallback = () => {
       const variant = Math.floor(Math.random() * 4);
       this._synthEpicExplosion(synthCategory, variant, volume);
     };
 
-    if (ready.length > 0) {
-      let pickIdx = Math.floor(Math.random() * ready.length);
-      if (ready.length > 1 && pickIdx === this.lastPoolIndex[poolKey]) {
-        pickIdx = (pickIdx + 1) % ready.length;
+    if (readyUrls.length > 0) {
+      let pickIdx = Math.floor(Math.random() * readyUrls.length);
+      if (readyUrls.length > 1 && pickIdx === this.lastPoolIndex[poolKey]) {
+        pickIdx = (pickIdx + 1) % readyUrls.length;
       }
       this.lastPoolIndex[poolKey] = pickIdx;
-
-      const clone = ready[pickIdx].cloneNode();
-      clone.volume = Math.max(0, Math.min(1, volume * this.sfxVolume));
-      // Subtle pitch & speed variation so every detonation feels distinct
-      clone.playbackRate = 0.90 + Math.random() * 0.20;
+      const chosenUrl = readyUrls[pickIdx];
+      const rate = 0.90 + Math.random() * 0.20;
 
       this.activeExplosions++;
       let released = false;
@@ -2316,32 +2341,13 @@ class WarAudio {
           this.activeExplosions = Math.max(0, this.activeExplosions - 1);
         }
       };
-      clone.addEventListener('ended', release, { once: true });
       setTimeout(release, 2200);
-
-      clone.play().catch(() => {
-        release();
-        triggerSynthFallback();
-      });
-    } else if (pending.length > 0) {
-      // Wait for a pending external variant to become playable before using
-      // the synth fallback. Try the pool again if this file fails to load.
-      const tpl = pending[0];
-      const retry = () => {
-        tpl.removeEventListener('canplay', retry);
-        tpl.removeEventListener('error', failed);
-        this.playExplosionFromPool(poolKey, volume, synthCategory);
-      };
-      const failed = () => {
-        tpl.removeEventListener('canplay', retry);
-        tpl.removeEventListener('error', failed);
-        this.playExplosionFromPool(poolKey, volume, synthCategory);
-      };
-      tpl.addEventListener('canplay', retry, { once: true });
-      tpl.addEventListener('error', failed, { once: true });
-    } else {
-      triggerSynthFallback();
+      if (this._playDecodedBuffer(chosenUrl, volume, rate, release)) {
+        return;
+      }
+      release();
     }
+    triggerSynthFallback();
   }
 
   playAutocannon(vol = 0.22) {
@@ -2684,8 +2690,8 @@ let graphicsQuality = (() => {
   return isMobileTouchDevice ? 'mid' : 'mid';
 })();
 let graphicsProfile = GRAPHICS_PRESETS[graphicsQuality];
-const MOBILE_MAX_DPR = 1.35;
-let maxRenderPixelRatio = Math.min(isMobileTouchDevice ? MOBILE_MAX_DPR : 2, graphicsProfile.pixelRatio);
+const MOBILE_MAX_DPR = 1.25;
+let maxRenderPixelRatio = Math.min(isMobileTouchDevice ? MOBILE_MAX_DPR : 1.5, graphicsProfile.pixelRatio);
 
 const renderer = new THREE.WebGLRenderer({ antialias: !isMobileTouchDevice, powerPreference: 'high-performance' });
 renderer.shadowMap.enabled = false;
@@ -2711,7 +2717,7 @@ function setGraphicsQuality(level) {
   if (!Object.hasOwn(GRAPHICS_PRESETS, level)) return;
   graphicsQuality = level;
   graphicsProfile = GRAPHICS_PRESETS[level];
-  maxRenderPixelRatio = Math.min(isMobileTouchDevice ? MOBILE_MAX_DPR : 2, graphicsProfile.pixelRatio);
+  maxRenderPixelRatio = Math.min(isMobileTouchDevice ? MOBILE_MAX_DPR : 1.5, graphicsProfile.pixelRatio);
   adaptiveRenderPixelRatio = maxRenderPixelRatio;
   renderer.setPixelRatio(adaptiveRenderPixelRatio);
   renderer.setSize(window.innerWidth, window.innerHeight, false);
@@ -4226,143 +4232,19 @@ function playSynthFallbackByKey(key = '', volume = 0.65) {
 
 function playExternalSoundFile(srcUrl, volume = 0.85, fallbackKey = null) {
   if (typeof audio !== 'undefined' && audio && audio.muted) return;
-  const volScale = (typeof audio !== 'undefined' && audio && typeof audio.sfxVolume === 'number') ? audio.sfxVolume : 0.85;
-  const targetVol = Math.max(0.04, Math.min(1, volume * volScale));
-
-  const triggerFallback = () => {
-    try {
-      if (fallbackKey && typeof audio !== 'undefined' && audio && typeof audio.playExternal === 'function') {
-        const tpl = audio.templates && audio.templates[fallbackKey];
-        if (tpl && tpl.dataset && tpl.dataset.available === 'yes') {
-          audio.playExternal(fallbackKey, volume);
-          return;
-        }
-      }
-    } catch (_) {}
-    playSynthFallbackByKey(fallbackKey || srcUrl, volume);
-  };
-
+  if (typeof audio !== 'undefined' && audio && typeof audio._playDecodedBuffer === 'function') {
+    if (audio._playDecodedBuffer(srcUrl, volume, 1.0)) return;
+    if (typeof audio._decodeExternalBuffer === 'function') {
+      audio._decodeExternalBuffer(srcUrl);
+    }
+  }
   try {
-    let cached = _extAudioCache.get(srcUrl);
-    if (!cached) {
-      const el = new Audio(srcUrl);
-      el.preload = 'auto';
-      cached = { el, status: 'pending' };
-      el.addEventListener('canplaythrough', () => { cached.status = 'ready'; }, { once: true });
-      el.addEventListener('canplay', () => { if (cached.status === 'pending') cached.status = 'ready'; }, { once: true });
-      el.addEventListener('error', () => { cached.status = 'error'; }, { once: true });
-      _extAudioCache.set(srcUrl, cached);
-    }
-
-    if (cached.status === 'error') {
-      triggerFallback();
-      return;
-    }
-
-    // If not yet ready, play synth immediately instead of waiting on network latency
-    if (cached.status !== 'ready' && cached.el.readyState < 2) {
-      triggerFallback();
-      return;
-    }
-
-    const node = cached.el.cloneNode();
-    node.volume = targetVol;
-    node.play().catch(() => triggerFallback());
-  } catch (_) {
-    triggerFallback();
-  }
-}
-
-function playTankMoveMp3(intensity = 0.65, gt = null) {
-  if (typeof audio !== 'undefined' && audio && audio.muted) return;
-  const volScale = (typeof audio !== 'undefined' && audio && typeof audio.sfxVolume === 'number') ? audio.sfxVolume : 0.85;
-  const nowMs = performance.now ? performance.now() : Date.now();
-  if (gt) {
-    if (gt._lastMoveAudioMs && (nowMs - gt._lastMoveAudioMs) < 3400) return;
-    gt._lastMoveAudioMs = nowMs;
-  }
-  let distFactor = 1.0;
-  if (gt && gt.mesh && typeof flak40Station !== 'undefined' && flak40Station && flak40Station.position) {
-    const d = gt.mesh.position.distanceTo(flak40Station.position);
-    distFactor = Math.max(0.2, Math.min(1.0, 1.0 - (d - 160) / 950));
-  }
-  const moveVol = Math.max(0.05, Math.min(0.85, 0.55 * intensity * distFactor * volScale));
-  const fallbackMove = () => {
-    try {
-      if (typeof audio !== 'undefined' && audio && Array.isArray(audio.flyoverTracks) && audio.flyoverTracks.length > 0) {
-        const idx = (gt && gt.armorType === 'is2') ? 2 : ((gt && gt.armorType === 'su152') ? 3 : 1);
-        const tpl = audio.flyoverTracks[idx % audio.flyoverTracks.length];
-        if (tpl && tpl.dataset && tpl.dataset.available === 'yes') {
-          const clone = tpl.cloneNode();
-          clone.currentTime = 0;
-          clone.volume = Math.max(0.05, Math.min(0.75, 0.38 * intensity * distFactor * volScale));
-          clone.play().catch(() => {});
-          return;
-        }
-      }
-    } catch (_) {}
-    if (typeof playExternalSoundFile === 'function') {
-      playExternalSoundFile('./audio/plane_flyover_1.mp3', 0.36 * intensity * distFactor, 'dogfight');
-    }
-  };
-  try {
-    if (typeof audio !== 'undefined' && audio && typeof audio.playExternal === 'function') {
-      audio.playExternal('tankMove', moveVol, fallbackMove);
+    if (fallbackKey && typeof audio !== 'undefined' && audio && typeof audio.playExternal === 'function') {
+      audio.playExternal(fallbackKey, volume);
       return;
     }
   } catch (_) {}
-  fallbackMove();
-}
-
-
-function playKatyushaSalvoSound(originPos = null, intensity = 0.9) {
-  if (typeof audio !== 'undefined' && audio && audio.muted) return;
-  let distFactor = 1.0;
-  if (originPos && typeof flak40Station !== 'undefined' && flak40Station && flak40Station.position) {
-    const d = originPos.distanceTo(flak40Station.position);
-    distFactor = Math.max(0.32, Math.min(1.0, 1.0 - (d - 160) / 1100));
-  }
-  const vol = Math.max(0.12, Math.min(0.95, 0.86 * intensity * distFactor));
-  // Rocket salvo whoosh + crisp high-velocity launch audio
-  playExternalSoundFile('./audio/sam_launch.mp3', vol, 'katyusha');
-  setTimeout(() => {
-    if (typeof audio !== 'undefined' && audio && !audio.muted) {
-      playExternalSoundFile('./audio/flak_128.mp3', vol * 0.65, 'distantBoom');
-    }
-  }, 65);
-}
-
-function playTankFireMp3(intensity = 0.85, originPos = null) {
-  if (typeof audio !== 'undefined' && audio && audio.muted) return;
-  const volScale = (typeof audio !== 'undefined' && audio && typeof audio.sfxVolume === 'number') ? audio.sfxVolume : 0.85;
-  let distFactor = 1.0;
-  if (originPos && typeof flak40Station !== 'undefined' && flak40Station && flak40Station.position) {
-    const d = originPos.distanceTo(flak40Station.position);
-    distFactor = Math.max(0.28, Math.min(1.0, 1.0 - (d - 140) / 1000));
-  }
-  const finalVol = Math.max(0.08, Math.min(0.95, 0.85 * intensity * distFactor * volScale));
-  const fallbackFire = () => {
-    try {
-      if (typeof audio !== 'undefined' && audio && typeof audio.playExternal === 'function') {
-        audio.playExternal('flak128', finalVol, () => {
-          if (typeof playExternalSoundFile === 'function') {
-            playExternalSoundFile('./audio/flak_128.mp3', finalVol, 'flak128');
-          }
-        });
-        return;
-      }
-    } catch (_) {}
-    if (typeof playExternalSoundFile === 'function') {
-      playExternalSoundFile('./audio/flak_128.mp3', finalVol, 'flak128');
-    }
-  };
-  try {
-    if (typeof audio !== 'undefined' && audio && typeof audio.playExternal === 'function') {
-      audio.playExternal('tankFire', finalVol, fallbackFire);
-      return;
-    }
-  } catch (_) {}
-  fallbackFire();
+  playSynthFallbackByKey(fallbackKey || srcUrl, volume);
 }
 
 function playExternalVehicleRumble(kind = 'truck', intensity = 0.65) {

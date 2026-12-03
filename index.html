@@ -3463,6 +3463,8 @@ function buildBerlinEnvironment() {
   cityBuildingInstances.instanceMatrix.needsUpdate = true;
   cityFireInstances.instanceMatrix.needsUpdate = true;
   scene.add(cityBuildingInstances, cityFireInstances);
+  if (cityBuildingInstances) cityBuildingInstances.matrixAutoUpdate = false;
+  if (cityFireInstances) cityFireInstances.matrixAutoUpdate = false;
 
   // Rooftop 20mm / 37mm Light Flak Emplacements on Berlin Buildings
   const rooftopMountMat = new THREE.MeshStandardMaterial({ color: 0x3f3c36, metalness: 0.65, roughness: 0.42 });
@@ -3660,55 +3662,90 @@ const _fvLowTargets = [];
 
 function updateFlakvierlingDeckBatteries(dt) {
   if (!state.running || flakvierlingMounts.length === 0) return;
-  const mainReloading = (typeof state.reloadTimer === 'number' && state.reloadTimer > 0.08) ||
-    (typeof state.fireCooldown === 'number' && state.fireCooldown > 0.25);
   _fvLowTargets.length = 0;
   for (let i = 0; i < enemies.length; i++) {
     const e = enemies[i];
-    if (e && e.mesh && e.hp > 0 &&
-      (e.type === 'il2' || e.type === 'c47' || e.type === 'pe2' || e.type === 'la7' || e.type === 'yak3' || e.mesh.position.y < 195)) {
-      _fvLowTargets.push(e);
+    if (e && e.mesh && e.hp > 0) {
+      _fvLowTargets.push({ kind: 'enemy', obj: e, pos: e.mesh.position, radius: 14 });
+    }
+  }
+  for (let g = 0; g < groundTargets.length; g++) {
+    const gt = groundTargets[g];
+    if (gt && gt.mesh && gt.hp > 0) {
+      _fvLowTargets.push({ kind: 'ground', obj: gt, pos: gt.mesh.position, radius: 8.5 });
     }
   }
   for (let idx = 0; idx < flakvierlingMounts.length; idx++) {
     const m = flakvierlingMounts[idx];
     m.fireCooldown = Math.max(0, m.fireCooldown - dt);
-    if (_fvLowTargets.length === 0) continue;
-    const tgt = _fvLowTargets[idx % _fvLowTargets.length];
+    if (_fvLowTargets.length === 0) {
+      // Gentle idle sweep when no active targets are in sector
+      m.yawGroup.rotation.y += Math.sin(performance.now() * 0.0008 + idx) * dt * 0.25;
+      continue;
+    }
+    const entry = _fvLowTargets[idx % _fvLowTargets.length];
+    const tp = entry.pos;
     m.yawGroup.getWorldPosition(_fvOrigin);
-    const tp = tgt.mesh.position;
     const dx = tp.x - _fvOrigin.x;
-    const dy = tp.y - _fvOrigin.y;
+    const dy = (tp.y + (entry.kind === 'ground' ? 2.2 : 1.5)) - _fvOrigin.y;
     const dz = tp.z - _fvOrigin.z;
     const horizDist = Math.hypot(dx, dz);
     const desiredYaw = Math.atan2(dx, dz);
-    const desiredPitch = Math.max(0.02, Math.min(1.25, Math.atan2(dy, Math.max(1, horizDist))));
+    const desiredPitch = Math.max(-0.22, Math.min(1.25, Math.atan2(dy, Math.max(1, horizDist))));
     m.yawGroup.rotation.y = desiredYaw;
     m.pitchGroup.rotation.x = -desiredPitch;
 
-    if (mainReloading && m.fireCooldown <= 0 && horizDist < 720) {
+    const totalDist = Math.hypot(dx, dy, dz);
+    if (m.fireCooldown <= 0 && totalDist < 860) {
       m.fireCooldown = 0.22;
-      const tip = m.muzzleTips[idx % m.muzzleTips.length] || m.pitchGroup;
+      const barrelSlot = (m.burstShotsLeft || 0) % (m.muzzleTips && m.muzzleTips.length ? m.muzzleTips.length : 1);
+      m.burstShotsLeft = ((m.burstShotsLeft || 0) + 1) % 4;
+      const tip = (m.muzzleTips && m.muzzleTips[barrelSlot]) ? m.muzzleTips[barrelSlot] : m.pitchGroup;
       tip.getWorldPosition(_fvMuzzlePos);
-      _fvTargetPos.set(tp.x, tp.y + 1.5, tp.z);
+      const flightTime = Math.min(1.35, totalDist / 580);
+      // Compensate slightly for ballistic arc while keeping natural 20mm dispersion
+      _fvTargetPos.set(
+        tp.x + (Math.random() - 0.5) * 14,
+        tp.y + (entry.kind === 'ground' ? 2.2 : 1.5) + 0.5 * 14.5 * flightTime * flightTime,
+        tp.z + (Math.random() - 0.5) * 14
+      );
       const aimDir = _fvTargetPos.sub(_fvMuzzlePos).normalize();
-      const tracer = new THREE.Mesh(cityTracerGeo, cityTracerMat);
-      tracer.position.copy(muzzlePos);
-      tracer.quaternion.setFromUnitVectors(_fvUpAxis, aimDir);
+      // Natural quad-20mm dispersion cone so rounds form a realistic stream rather than a stiff ruler
+      aimDir.x += (Math.random() - 0.5) * 0.045;
+      aimDir.y += (Math.random() - 0.5) * 0.038;
+      aimDir.z += (Math.random() - 0.5) * 0.045;
+      aimDir.normalize();
+
+      if (!_sharedEffectGeos.fvTracerSlug) {
+        _sharedEffectGeos.fvTracerSlug = new THREE.SphereGeometry(0.42, 6, 5);
+        _sharedEffectGeos.fvTracerSlug.scale(0.62, 0.62, 2.35);
+        persistentEffectGeometries.add(_sharedEffectGeos.fvTracerSlug);
+      }
+      const isHeavyTracer = (m.burstShotsLeft % 2 === 0);
+      const tracer = new THREE.Mesh(
+        _sharedEffectGeos.fvTracerSlug,
+        getSharedBasicMat(isHeavyTracer ? 0xffb347 : 0xff7722, 0.94, true, false)
+      );
+      tracer.position.copy(_fvMuzzlePos);
+      tracer.lookAt(_fvMuzzlePos.x + aimDir.x, _fvMuzzlePos.y + aimDir.y, _fvMuzzlePos.z + aimDir.z);
+      tracer.scale.setScalar(0.85 + Math.random() * 0.35);
       scene.add(tracer);
+      // Light 20mm support damage: ~4.5 base dmg (well below the 4 main Flak 40 guns at 19 dmg each)
+      const lightDmg = 4.2 + Math.min(2.5, ((state.upgrades && state.upgrades.flak) || 1) * 0.35);
       if (!isMobileTouchDevice || cityTracers.length < MAX_CITY_TRACERS_MOBILE) {
         cityTracers.push({
           mesh: tracer,
           vel: aimDir.multiplyScalar(580),
-          life: 1.15,
+          life: 1.35,
+          burstAtY: 9999,
           isFlakvierling20mm: true,
-          dmg: 22 + (state.upgrades.flak || 1) * 4
+          dmg: lightDmg
         });
       } else {
         scene.remove(tracer);
       }
       if (idx === 0 && typeof audio !== 'undefined' && audio && typeof audio.playExternal === 'function') {
-        try { audio.playExternal('aaFire', 0.35); } catch (_) {}
+        try { audio.playExternal('aaFire', 0.22); } catch (_) {}
       }
     }
   }
@@ -10772,16 +10809,17 @@ function deployChaff(enemy) {
 
 function spawnCitySkyFlakBurst(pos) {
   const puff = new THREE.Mesh(
-    new THREE.DodecahedronGeometry(9 + Math.random() * 6, 0),
-    new THREE.MeshBasicMaterial({ color: 0x1e1b1a, transparent: true, opacity: 0.78 })
+    _sharedEffectGeos.dodec900,
+    getSharedBasicMat(0x1e1b1a, 0.78)
   );
+  puff.scale.setScalar(9 + Math.random() * 6);
   puff.position.copy(pos);
   scene.add(puff);
   flakClouds.push({ mesh: puff, life: 1.6, maxLife: 1.6 });
 
   const flash = new THREE.Mesh(
-    new THREE.SphereGeometry(4.2, 6, 6),
-    new THREE.MeshBasicMaterial({ color: 0xff8a2b, transparent: true, opacity: 0.92 })
+    _sharedEffectGeos.sphere420,
+    getSharedBasicMat(0xff8a2b, 0.92)
   );
   flash.position.copy(pos);
   scene.add(flash);
@@ -10807,10 +10845,54 @@ const persistentEffectGeometries = new Set([
   sharedTrooperBodyGeometry
 ]);
 
+// ==================== ZERO-ALLOCATION GEOMETRY & MATERIAL POOL ====================
+const _sharedEffectGeos = {
+  sphere072: new THREE.SphereGeometry(0.72, 6, 5),
+  sphere420: new THREE.SphereGeometry(4.2, 6, 6),
+  sphere850: new THREE.SphereGeometry(8.5, 10, 8),
+  dodec090: new THREE.DodecahedronGeometry(0.9, 0),
+  dodec160: new THREE.DodecahedronGeometry(1.6, 0),
+  dodec900: new THREE.DodecahedronGeometry(1.0, 0),
+  ringBlast: new THREE.RingGeometry(0.3, 0.65, 22),
+  plumeSmoke: new THREE.DodecahedronGeometry(1.15, 2)
+};
+Object.values(_sharedEffectGeos).forEach(g => persistentEffectGeometries.add(g));
+
+const _sharedBasicMatCache = new Map();
+function getSharedBasicMat(colorHex, opacity = 1.0, additive = false, doubleSide = false) {
+  const key = `${colorHex}|${opacity.toFixed(2)}|${additive ? 1 : 0}|${doubleSide ? 1 : 0}`;
+  let mat = _sharedBasicMatCache.get(key);
+  if (!mat) {
+    mat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: opacity < 0.999 || additive,
+      opacity,
+      depthWrite: opacity >= 0.999 && !additive,
+      blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+      side: doubleSide ? THREE.DoubleSide : THREE.FrontSide
+    });
+    _sharedBasicMatCache.set(key, mat);
+  }
+  return mat;
+}
+function isSharedPooledMaterial(mat) {
+  if (!mat) return false;
+  if (mat === barrelHeatSmokeMat || mat === debrisFireMat || mat === debrisSmokeMat || mat === window._sharedOilSmokeMat) return true;
+  for (const cached of _sharedBasicMatCache.values()) {
+    if (cached === mat) return true;
+  }
+  return false;
+}
+
+
 
 // ==================== REALISTIC PROCEDURAL FLAME & SMOKE SYSTEM (V34) ====================
 const _fireTextureCache = {};
-function getRadialFireTexture(innerColor, midColor, outerColor) {
+const _radialTexCache = new Map();
+function getRadialFireTexture(innerStop, midStop, outerStop) {
+  const _k = innerStop + '|' + midStop + '|' + outerStop;
+  if (_radialTexCache.has(_k)) return _radialTexCache.get(_k);
+  const _res = (function() {
   const key = `${innerColor}_${midColor}_${outerColor}`;
   if (_fireTextureCache[key]) return _fireTextureCache[key];
   const c = document.createElement('canvas');
@@ -10828,6 +10910,9 @@ function getRadialFireTexture(innerColor, midColor, outerColor) {
   tex.needsUpdate = true;
   _fireTextureCache[key] = tex;
   return tex;
+})();
+  _radialTexCache.set(_k, _res);
+  return _res;
 }
 
 function createFlamePlumeCluster(origin, baseRadius, flameCount = 5, life = 0.68, riseSpeed = 12) {
@@ -10877,11 +10962,11 @@ function createEmberSparks(origin, count, speedScale = 1.0) {
       depthWrite: false
     });
     const sp = new THREE.Sprite(mat);
-    sp.position.copy(origin).add(new THREE.Vector3(
-      (Math.random() - 0.5) * 4,
-      1.5 + Math.random() * 3,
-      (Math.random() - 0.5) * 4
-    ));
+    sp.position.set(
+      origin.x + (Math.random() - 0.5) * 4,
+      origin.y + 1.5 + Math.random() * 3,
+      origin.z + (Math.random() - 0.5) * 4
+    );
     const sz = (1.1 + Math.random() * 1.8) * Math.min(1.6, Math.max(0.7, speedScale));
     sp.scale.set(sz, sz * 1.3, 1);
     scene.add(sp);
@@ -10905,38 +10990,38 @@ function spawnCityGroundExplosion(pos, scale = 1.0, playSound = true) {
   const r = 18 * scale;
   const distanceFromTower = pos.distanceTo(flak40Station.position);
   if (distanceFromTower > 270) {
-    const flash = new THREE.Mesh(farCityFlashGeometry,
-      new THREE.MeshBasicMaterial({ color: 0xff771c, transparent: true, opacity: 0.95, depthWrite: false }));
-    flash.position.copy(pos).add(new THREE.Vector3(0, r * 0.35, 0));
+    const flash = new THREE.Mesh(farCityFlashGeometry, getSharedBasicMat(0xff771c, 0.95));
+    flash.position.set(pos.x, pos.y + r * 0.35, pos.z);
     flash.scale.setScalar(r * 0.72);
     scene.add(flash);
     flakClouds.push({ mesh: flash, life: 0.55, maxLife: 0.55 });
 
-    const smoke = new THREE.Mesh(farCitySmokeGeometry,
-      new THREE.MeshBasicMaterial({ color: 0x161413, transparent: true, opacity: 0.82, depthWrite: false }));
-    smoke.position.copy(pos).add(new THREE.Vector3(0, r * 0.8, 0));
+    const smoke = new THREE.Mesh(farCitySmokeGeometry, getSharedBasicMat(0x161413, 0.82));
+    smoke.position.set(pos.x, pos.y + r * 0.8, pos.z);
     smoke.scale.setScalar(r * 1.05);
     scene.add(smoke);
     flakClouds.push({ mesh: smoke, life: 2.4, maxLife: 2.4, riseSpeed: 11 });
     return;
   }
 
-  createFlamePlumeCluster(pos.clone().add(new THREE.Vector3(0, r * 0.25, 0)), r * 0.95, Math.min(8, Math.max(5, Math.round(6 * scale))), 0.72, 12);
+  createFlamePlumeCluster(_tmpVecA.set(pos.x, pos.y + r * 0.25, pos.z), r * 0.95, Math.min(8, Math.max(5, Math.round(6 * scale))), 0.72, 12);
 
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(r * 0.3, r * 0.65, 22),
-    new THREE.MeshBasicMaterial({ color: 0xffaa33, transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })
+    _sharedEffectGeos.ringBlast,
+    getSharedBasicMat(0xffaa33, 0.72, true, true)
   );
   ring.rotation.x = -Math.PI / 2;
-  ring.position.copy(pos).add(new THREE.Vector3(0, 1.5, 0));
+  ring.scale.setScalar(r);
+  ring.position.set(pos.x, pos.y + 1.5, pos.z);
   scene.add(ring);
-  flakClouds.push({ mesh: ring, life: 0.52, maxLife: 0.52, expandRate: 3.8 });
+  flakClouds.push({ mesh: ring, life: 0.52, maxLife: 0.52, expandRate: 3.8 * r });
 
   const smokePlume = new THREE.Mesh(
-    new THREE.DodecahedronGeometry(r * 1.15, 2),
-    new THREE.MeshBasicMaterial({ color: 0x141211, transparent: true, opacity: 0.88 })
+    _sharedEffectGeos.plumeSmoke,
+    getSharedBasicMat(0x141211, 0.88)
   );
-  smokePlume.position.copy(pos).add(new THREE.Vector3(0, r * 0.9, 0));
+  smokePlume.scale.setScalar(r);
+  smokePlume.position.set(pos.x, pos.y + r * 0.9, pos.z);
   scene.add(smokePlume);
   flakClouds.push({ mesh: smokePlume, life: 3.4, maxLife: 3.4, riseSpeed: 14 });
 
@@ -11302,10 +11387,9 @@ function spawnWaveEnemy() {
       rs132Fired: false,
       pe2BombsDropped: false,
       diveAnchor: new THREE.Vector3(),
-      searchlightGlow: new THREE.PointLight(0xffd27a, 0, 105)
+      searchlightGlow: null
     });
     const created = enemies[enemies.length - 1];
-    created.mesh.add(created.searchlightGlow);
     return stats;
   };
 
@@ -14082,13 +14166,13 @@ function updateTransientBattleEffects(dt) {
     const oldest = particles.shift();
     scene.remove(oldest.mesh);
     if (oldest.mesh.geometry && !persistentEffectGeometries.has(oldest.mesh.geometry)) oldest.mesh.geometry.dispose();
-    if (oldest.mesh.material) oldest.mesh.material.dispose();
+    if (oldest.mesh.material && !isSharedPooledMaterial(oldest.mesh.material)) oldest.mesh.material.dispose();
   }
   while (flakClouds.length > graphicsProfile.clouds) {
     const oldest = flakClouds.shift();
     scene.remove(oldest.mesh);
     if (oldest.mesh.geometry && !persistentEffectGeometries.has(oldest.mesh.geometry)) oldest.mesh.geometry.dispose();
-    if (oldest.mesh.material && oldest.mesh.material !== barrelHeatSmokeMat) oldest.mesh.material.dispose();
+    if (oldest.mesh.material && !isSharedPooledMaterial(oldest.mesh.material)) oldest.mesh.material.dispose();
   }
 
   state.cloudFlashTimer = Math.max(0, state.cloudFlashTimer - dt);
@@ -14169,7 +14253,7 @@ function updateTransientBattleEffects(dt) {
     if (pt.life <= 0) {
       scene.remove(pt.mesh);
       if (pt.mesh.geometry && !persistentEffectGeometries.has(pt.mesh.geometry)) pt.mesh.geometry.dispose();
-      if (pt.mesh.material) pt.mesh.material.dispose();
+      if (pt.mesh.material && !isSharedPooledMaterial(pt.mesh.material)) pt.mesh.material.dispose();
       particles.splice(i, 1);
     }
   }
@@ -14370,12 +14454,14 @@ function animate(now) {
       sl.spotIllum.position.copy(sl.currentAim);
       const trackedDist = sl.currentAim.distanceTo(sl.assignedEnemy.mesh.position);
       const searchlightFactor = Math.pow(1 - state.dawnProgress, 1.7);
+      const beamFlicker = state.rangefinderJamTimer > 0 ? 0.38 + Math.random() * 0.3 : 1;
       if (trackedDist < 145 && searchlightFactor > 0.06) {
         sl.assignedEnemy.searchlit = true;
-        sl.assignedEnemy.searchlightGlow.intensity = (state.rangefinderJamTimer > 0 ? 8 : 30) * searchlightFactor;
+        sl.spotIllum.intensity = (state.rangefinderJamTimer > 0 ? 22 : 42) * beamFlicker * searchlightFactor;
+      } else {
+        sl.spotIllum.intensity = 16 * beamFlicker * searchlightFactor;
       }
-      const beamFlicker = state.rangefinderJamTimer > 0 ? 0.38 + Math.random() * 0.3 : 1;
-      sl.spotIllum.intensity = 16 * beamFlicker * searchlightFactor;
+      sl.spotIllum.position.copy(sl.assignedEnemy.mesh.position);
       sl.beam.material.opacity = searchlightFactor;
     } else {
       sl.assignedEnemy = null;
@@ -15084,16 +15170,16 @@ function animate(now) {
       if (m.smokeTimer <= 0) {
         m.smokeTimer = graphicsProfile.samSmoke;
         const flame = new THREE.Mesh(
-          new THREE.SphereGeometry(0.72, 6, 5),
-          new THREE.MeshBasicMaterial({ color: 0xff4b12, transparent: true, opacity: 0.95 })
+          _sharedEffectGeos.sphere072,
+          getSharedBasicMat(0xff4b12, 0.95)
         );
         flame.position.copy(m.mesh.position).addScaledVector(m.velocity, -0.018);
         scene.add(flame);
         flakClouds.push({ mesh: flame, life: 0.22, maxLife: 0.22 });
         if (Math.random() < 0.45) {
           const smoke = new THREE.Mesh(
-            new THREE.DodecahedronGeometry(0.9, 0),
-            new THREE.MeshBasicMaterial({ color: 0xcbd1d5, transparent: true, opacity: 0.48 })
+            _sharedEffectGeos.dodec090,
+            getSharedBasicMat(0xcbd1d5, 0.48)
           );
           smoke.position.copy(m.mesh.position).addScaledVector(m.velocity, -0.035);
           scene.add(smoke);
@@ -15216,38 +15302,37 @@ function animate(now) {
       }
     });
 
-    // Update Soviet Ground Armor (T-34/85, IS-2, SU-152 from Wave 4+)
+    // Update Soviet Ground Armor & Infantry (T-34/85, IS-2, SU-152 & Riflemen)
     for (let gi = groundTargets.length - 1; gi >= 0; gi--) {
       const gt = groundTargets[gi];
-      const toTower = new THREE.Vector3(
-        flak40Station.position.x - gt.mesh.position.x,
-        0,
-        flak40Station.position.z - gt.mesh.position.z
-      );
-      const dist = toTower.length();
+      const dxT = flak40Station.position.x - gt.mesh.position.x;
+      const dzT = flak40Station.position.z - gt.mesh.position.z;
+      const dist = Math.hypot(dxT, dzT);
       if (dist > gt.stopDist) {
-        const moveDir = toTower.normalize();
-        gt.mesh.position.addScaledVector(moveDir, gt.speed * dt);
-        gt.mesh.lookAt(flak40Station.position.x, gt.mesh.position.y, flak40Station.position.z);
+        const invD = 1 / Math.max(0.001, dist);
+        gt.mesh.position.x += dxT * invD * gt.speed * dt;
+        gt.mesh.position.z += dzT * invD * gt.speed * dt;
+        gt.mesh.rotation.y = Math.atan2(dxT, dzT);
         if (gt.isInfantry && gt.rig) {
           gt.walkPhase = (gt.walkPhase || 0) + dt * gt.speed * 0.45;
           const swing = Math.sin(gt.walkPhase) * 0.42;
           if (gt.rig.leftArmPivot) gt.rig.leftArmPivot.rotation.x = -0.95 + swing;
           if (gt.rig.rightArmPivot) gt.rig.rightArmPivot.rotation.x = -0.95 - swing;
-        }
-        if (typeof state !== 'undefined' && state && state.running && typeof playTankMoveMp3 === 'function') {
-          try { playTankMoveMp3(0.65, gt); } catch (_) {}
-        }
-        gt.smokeTimer -= dt;
-        if (gt.smokeTimer <= 0) {
-          gt.smokeTimer = 0.55;
-          const dust = new THREE.Mesh(
-            new THREE.DodecahedronGeometry(1.6, 0),
-            new THREE.MeshBasicMaterial({ color: 0x3b3530, transparent: true, opacity: 0.45 })
-          );
-          dust.position.copy(gt.mesh.position).add(new THREE.Vector3(0, 1.2, 0));
-          scene.add(dust);
-          flakClouds.push({ mesh: dust, life: 1.1, maxLife: 1.1, riseSpeed: 1.4 });
+        } else {
+          if (typeof state !== 'undefined' && state && state.running && typeof playTankMoveMp3 === 'function') {
+            try { playTankMoveMp3(0.65, gt); } catch (_) {}
+          }
+          gt.smokeTimer -= dt;
+          if (gt.smokeTimer <= 0) {
+            gt.smokeTimer = 0.72;
+            const dust = new THREE.Mesh(
+              _sharedEffectGeos.dodec160,
+              getSharedBasicMat(0x3b3530, 0.45)
+            );
+            dust.position.set(gt.mesh.position.x, gt.mesh.position.y + 1.2, gt.mesh.position.z);
+            scene.add(dust);
+            flakClouds.push({ mesh: dust, life: 1.1, maxLife: 1.1, riseSpeed: 1.4 });
+          }
         }
       } else {
         gt.fireCooldown -= dt;
@@ -15355,7 +15440,7 @@ function animate(now) {
                   ricochet: true
                 });
                 for (let s = 0; s < 5; s++) {
-                  const sp = new THREE.Mesh(sharedSparkBoxGeometry, new THREE.MeshBasicMaterial({ color: 0xfef08a }));
+                  const sp = new THREE.Mesh(sharedSparkBoxGeometry, getSharedBasicMat(0xfef08a, 1.0));
                   sp.position.copy(closest);
                   scene.add(sp);
                   particles.push({
@@ -15486,13 +15571,52 @@ function animate(now) {
       }
     }
 
-    // Update City Ground AA Tracers & Sky Airbursts
+    // Update City Ground AA Tracers & Flakvierling 20mm Support Rounds
     for (let i = cityTracers.length - 1; i >= 0; i--) {
       const ct = cityTracers[i];
-      ct.mesh.position.addScaledVector(ct.vel, dt);
+      if (ct.isFlakvierling20mm) {
+        ct.vel.y -= 14.5 * dt;
+        ct.mesh.position.x += ct.vel.x * dt;
+        ct.mesh.position.y += ct.vel.y * dt;
+        ct.mesh.position.z += ct.vel.z * dt;
+        ct.mesh.lookAt(
+          ct.mesh.position.x + ct.vel.x,
+          ct.mesh.position.y + ct.vel.y,
+          ct.mesh.position.z + ct.vel.z
+        );
+      } else {
+        ct.mesh.position.addScaledVector(ct.vel, dt);
+      }
       ct.life -= dt;
-      if (ct.mesh.position.y >= ct.burstAtY || ct.life <= 0) {
-        spawnCitySkyFlakBurst(ct.mesh.position);
+      let fvHit = false;
+      if (ct.isFlakvierling20mm) {
+        for (let ei = 0; ei < enemies.length; ei++) {
+          const en = enemies[ei];
+          if (en && en.mesh && en.hp > 0 && en.mesh.position.distanceTo(ct.mesh.position) < 16) {
+            if (typeof damageEnemy === 'function') {
+              damageEnemy(en, ct.dmg || 4.2, ct.mesh.position, false, false);
+            } else {
+              en.hp -= (ct.dmg || 4.2);
+            }
+            fvHit = true;
+            break;
+          }
+        }
+        if (!fvHit) {
+          for (let gi = 0; gi < groundTargets.length; gi++) {
+            const gt = groundTargets[gi];
+            if (gt && gt.mesh && gt.hp > 0 && gt.mesh.position.distanceTo(ct.mesh.position) < 9.5) {
+              gt.hp -= (ct.dmg || 4.2);
+              fvHit = true;
+              break;
+            }
+          }
+        }
+      }
+      if (fvHit || ct.mesh.position.y >= ct.burstAtY || ct.life <= 0) {
+        if (!ct.isFlakvierling20mm || fvHit) {
+          spawnCitySkyFlakBurst(ct.mesh.position);
+        }
         scene.remove(ct.mesh);
         cityTracers.splice(i, 1);
       }
@@ -15508,7 +15632,7 @@ function animate(now) {
           b.smokeTimer = 0.045;
           const rSmoke = new THREE.Mesh(
             farCitySmokeGeometry,
-            new THREE.MeshBasicMaterial({ color: 0xe5e7eb, transparent: true, opacity: 0.58 })
+            getSharedBasicMat(0xe5e7eb, 0.58)
           );
           rSmoke.scale.setScalar(1.15);
           rSmoke.position.copy(b.mesh.position);
